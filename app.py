@@ -1,39 +1,39 @@
 import os
 import asyncio
-from flask import Flask, request, jsonify, render_template 
+from flask import Flask, request, jsonify, render_template
 from motor.motor_asyncio import AsyncIOMotorClient
-from openai import AsyncOpenAI
+from google import genai  # Use the new GA SDK
 from dotenv import load_dotenv
 
 load_dotenv()
-
 app = Flask(__name__)
 
-# --- Database & AI Helpers ---
+# database connection and gemini ai connection
 def get_db():
-    client = AsyncIOMotorClient(os.getenv("MONGO_URI"))
-    return client["ai_project"]
+    return AsyncIOMotorClient(os.getenv("MONGO_URI"))["ai_project"]
 
 def get_ai():
-    return AsyncOpenAI(api_key=os.getenv("OPENAI_API_KEY"))
+    #  unified Client object
+    return genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
 
 async def process_logic(user_input, template, index=0):
     
-    await asyncio.sleep(index * 1.0)
+    # Staggering: index * 1.5s for Gemini to ensure stable RPM
+    await asyncio.sleep(index * 1.5)
     
-    final_prompt = f"{template} Answer briefly: {user_input}"
-    ai_client = get_ai()
+    final_prompt = f"{template} Answer in 1 sentence: {user_input}"
+    client = get_ai()
     
     try:
-        response = await ai_client.chat.completions.create(
-            model="gpt-4.1-nano",
-            messages=[{"role": "user", "content": final_prompt}],
-            max_tokens=60
+        response = await client.aio.models.generate_content(
+            model='gemini-3.1-flash-lite',
+            contents=final_prompt
         )
-        ai_answer = response.choices[0].message.content.strip()
+        ai_answer = response.text.strip()
     except Exception as e:
-        ai_answer = f"OpenAI Error: {str(e)}"
+        ai_answer = f"Gemini Error: {str(e)}"
     
+    # insert transaction in mongo db
     db = get_db()
     await db.history.insert_one({
         "request": user_input,
@@ -41,8 +41,10 @@ async def process_logic(user_input, template, index=0):
     })
     return ai_answer
 
+# Routes
+
 @app.route('/')
-def index():
+def home():
     return render_template('index.html')
 
 @app.route('/ask-bulk', methods=['POST'])
@@ -51,15 +53,13 @@ async def ask_bulk():
     inputs = data.get("userInput")
     
     if not inputs or not isinstance(inputs, list):
-        return jsonify({"error": "Provide a list of strings in 'userInput'"}), 400
+        return jsonify({"error": "Provide a list of strings"}), 400
 
     db = get_db()
     prompt_doc = await db.prompts.find_one({"_id": "Education_Prompt"})
-    if not prompt_doc:
-        return jsonify({"error": "Prompt template not found in database"}), 500
-        
     template = prompt_doc['template']
 
+    # `Trigger parallel tasks
     tasks = [process_logic(text, template, i) for i, text in enumerate(inputs)]
     results = await asyncio.gather(*tasks)
 

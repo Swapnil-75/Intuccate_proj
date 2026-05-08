@@ -6,13 +6,13 @@ from dotenv import load_dotenv
 load_dotenv()
 
 async def init_database():
-    # 1. Get the URI from your .env
+    #  Get the URI from your .env
     uri = os.getenv("MONGO_URI")
     
-    # 2. Define the client (This was the missing part!)
+    #  Define the client
     mongo_client = AsyncIOMotorClient(uri)
     
-    # 3. Connect to the database
+    # Connect to the database
     db = mongo_client["ai_project"]
     collection = db["prompts"]
     
